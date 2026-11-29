@@ -14,11 +14,60 @@ using Microsoft.Extensions.Logging;
 using ImAI.Infrastructure.Chat;
 using ImAI.Application.Dtos.Events;
 using System.Threading.Channels;
+using ImAI.Infrastructure.Workers.ConversationSummaries;
+using Microsoft.Extensions.Hosting;
 
 namespace ImAI.Api.Tests;
 
 public sealed class FileLoggingTests
 {
+    [Fact]
+    public async Task KLimitThreeCreatesSummaryAtSequenceFourAndUpdatesItAtSequenceEight()
+    {
+        await using var host = new LoggingHost(kLimit: 3);
+        using var client = await host.CreateSessionClient();
+        var first = await Send(client, "First question");
+        using (var scope = host.Services.CreateScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<ImAiDbContext>();
+            Assert.Equal(2, await database.ChatMessages.CountAsync());
+            Assert.Equal(0, await database.ConversationSummaries.CountAsync());
+            Assert.DoesNotContain(host.ReadEvents("ai-chat-*.jsonl"), entry => EventName(entry) == "ConversationSummaryPublishAttempt");
+        }
+
+        await Send(client, "Second question", first.ConversationId);
+        await host.WaitForSummaryReadAsync("ConversationSummarySaved", throughSequence: 4);
+        using (var scope = host.Services.CreateScope())
+        {
+            var summary = await scope.ServiceProvider.GetRequiredService<ImAiDbContext>().ConversationSummaries.SingleAsync();
+            Assert.Equal(4, summary.LastSummarizedSequence);
+            Assert.Equal(1, summary.Version);
+            Assert.Equal(LoggingHost.Answer, summary.Content);
+        }
+
+        await Send(client, "Third question", first.ConversationId);
+        var thirdContext = host.ReadEvents("ai-chat-*.jsonl").Last(entry => EventName(entry) == "ChatContextConstructed").GetProperty("Context");
+        Assert.Equal(LoggingHost.Answer, thirdContext.GetProperty("ConversationSummary").GetString());
+        Assert.Empty(thirdContext.GetProperty("RecentMessages").EnumerateArray());
+        Assert.Single(host.ReadEvents("ai-chat-*.jsonl"), entry => EventName(entry) == "ConversationSummaryPublishAttempt");
+
+        await Send(client, "Fourth question", first.ConversationId);
+        await host.WaitForSummaryReadAsync("ConversationSummarySaved", throughSequence: 8);
+        using (var scope = host.Services.CreateScope())
+        {
+            var database = scope.ServiceProvider.GetRequiredService<ImAiDbContext>();
+            var summary = await database.ConversationSummaries.SingleAsync();
+            Assert.Equal(8, summary.LastSummarizedSequence);
+            Assert.Equal(2, summary.Version);
+            Assert.Equal(8, await database.ChatMessages.CountAsync());
+        }
+        var generations = host.ReadEvents("ai-chat-*.jsonl").Where(entry => EventName(entry) == "ConversationSummaryGenerating").ToArray();
+        Assert.Equal(2, generations.Length);
+        Assert.Equal(4, generations[0].GetProperty("Context").GetProperty("RecentMessages").GetArrayLength());
+        Assert.Equal(LoggingHost.Answer, generations[1].GetProperty("Context").GetProperty("ConversationSummary").GetString());
+        Assert.Equal(4, generations[1].GetProperty("Context").GetProperty("RecentMessages").GetArrayLength());
+    }
+
     [Fact]
     public async Task LogsActualContextAiMessagesResponseAndSavedExchangeWithCorrelation()
     {
@@ -116,12 +165,14 @@ public sealed class FileLoggingTests
     }
 
     [Fact]
-    public async Task SummaryRequestIsEnqueuedAndLoggedAfterTheChatIsSaved()
+    public async Task SummaryRequestIsConsumedAndLoggedByTheWorkerAfterTheChatIsSaved()
     {
         await using var host = new LoggingHost(kLimit: 1);
         using var client = await host.CreateSessionClient();
 
         var response = await Send(client, "Question");
+        var read = await host.WaitForSummaryReadAsync();
+        await host.WaitForSummaryReadAsync("ConversationSummarySaved");
 
         Assert.Equal(LoggingHost.Answer, response.Result);
         var events = host.ReadEvents("ai-chat-*.jsonl");
@@ -133,14 +184,14 @@ public sealed class FileLoggingTests
         using var scope = host.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<ImAiDbContext>();
         Assert.Equal(2, await database.ChatMessages.CountAsync());
-        Assert.Equal(0, await database.ConversationSummaries.CountAsync());
-        var reader = host.Services.GetRequiredService<ChannelReader<ConversationSummaryRequestedEvent>>();
-        Assert.True(reader.TryRead(out var summaryEvent));
-        Assert.NotNull(summaryEvent);
-        Assert.Equal(response.ConversationId, summaryEvent.ConversationId);
-        Assert.Equal((await database.Conversations.SingleAsync()).SessionId, summaryEvent.SessionId);
-        Assert.Equal(0, summaryEvent.LastSummarizedSequence);
-        Assert.False(reader.TryRead(out _));
+        var summary = await database.ConversationSummaries.SingleAsync();
+        Assert.Equal(LoggingHost.Answer, summary.Content);
+        Assert.Equal(2, summary.LastSummarizedSequence);
+        Assert.Equal(1, summary.Version);
+        Assert.Equal(response.ConversationId, read.GetProperty("ConversationId").GetGuid());
+        Assert.Equal((await database.Conversations.SingleAsync()).SessionId, read.GetProperty("SessionId").GetGuid());
+        Assert.Equal(0, read.GetProperty("LastSummarizedSequence").GetInt64());
+        Assert.DoesNotContain(host.ReadEvents("app-*.jsonl"), entry => EventName(entry) == "ConversationSummaryEventRead");
     }
 
     [Fact]
@@ -148,6 +199,8 @@ public sealed class FileLoggingTests
     {
         await using var host = new LoggingHost(kLimit: 1, queueCapacity: 1);
         using var client = await host.CreateSessionClient();
+        // Stop the consumer so the producer's full-queue behavior can be tested deterministically.
+        await host.Services.GetServices<IHostedService>().OfType<ConversationSummaryWorker>().Single().StopAsync(CancellationToken.None);
         var first = await Send(client, "First question");
 
         var second = await Send(client, "Second question").WaitAsync(TimeSpan.FromSeconds(10));
@@ -266,6 +319,25 @@ public sealed class FileLoggingTests
                 }
                 return events;
             }).ToArray();
+
+        public async Task<JsonElement> WaitForSummaryReadAsync(string eventName = "ConversationSummaryEventRead", long? throughSequence = null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                try
+                {
+                    var entry = ReadEvents("ai-chat-*.jsonl").LastOrDefault(item => EventName(item) == eventName
+                        && (throughSequence is null || (item.TryGetProperty("ThroughSequence", out var sequence) && sequence.GetInt64() == throughSequence)));
+                    if (entry.ValueKind != JsonValueKind.Undefined) return entry;
+                }
+                catch (JsonException)
+                {
+                    // A background log write may still be finishing the last line.
+                }
+                await Task.Delay(10, timeout.Token);
+            }
+        }
 
         public override async ValueTask DisposeAsync()
         {

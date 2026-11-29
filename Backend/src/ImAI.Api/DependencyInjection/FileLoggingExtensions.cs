@@ -42,7 +42,9 @@ public static class FileLoggingExtensions
         logEvent.Properties.TryGetValue("SourceContext", out var source)
         && source is ScalarValue { Value: string category }
         && (category.StartsWith("ImAI.Application.Chat.", StringComparison.Ordinal)
-            || category.StartsWith("ImAI.Infrastructure.Chat.", StringComparison.Ordinal));
+            || category.StartsWith("ImAI.Application.ConversationSummaries.", StringComparison.Ordinal)
+            || category.StartsWith("ImAI.Infrastructure.Chat.", StringComparison.Ordinal)
+            || category.StartsWith("ImAI.Infrastructure.Workers.ConversationSummaries.", StringComparison.Ordinal));
 
     private static void WriteFile(LoggerConfiguration logger, string path, FileLoggingOptions options) =>
         logger.MinimumLevel.Verbose().WriteTo.File(new CompactJsonFormatter(), path,

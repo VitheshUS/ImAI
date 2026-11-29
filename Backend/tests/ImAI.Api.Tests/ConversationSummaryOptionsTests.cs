@@ -36,6 +36,8 @@ public sealed class ConversationSummaryOptionsTests
     private static ServiceProvider CreateProvider(string? value) => new ServiceCollection()
         .AddInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConversationSummary:KLimit"] = value
+            ["ConversationSummary:KLimit"] = value,
+            ["ConversationSummary:SystemInstructions"] = "Summarize the conversation.",
+            ["ConversationSummary:Prompt"] = "Return the updated summary."
         }).Build()).BuildServiceProvider();
 }

@@ -30,9 +30,12 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IAnonymousSessionService, AnonymousSessionService>();
         services.AddScoped<IConversationStore, ConversationStore>();
         services.AddScoped<IConversationContextReader, ConversationContextReader>();
+        services.AddScoped<IConversationSummaryStore, ConversationSummaryStore>();
         services.AddOptions<ConversationSummaryOptions>()
             .Configure(options =>
             {
+                options.SystemInstructions = configuration[$"{ConversationSummaryOptions.SectionName}:SystemInstructions"] ?? string.Empty;
+                options.Prompt = configuration[$"{ConversationSummaryOptions.SectionName}:Prompt"] ?? string.Empty;
                 var value = configuration[$"{ConversationSummaryOptions.SectionName}:KLimit"];
                 if (value is null) return;
                 if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit))
@@ -40,6 +43,8 @@ public static class InfrastructureServiceCollectionExtensions
                 options.KLimit = limit;
             })
             .Validate(options => options.KLimit > 0, "ConversationSummary:KLimit must be greater than zero.")
+            .Validate(options => !string.IsNullOrWhiteSpace(options.SystemInstructions) && !string.IsNullOrWhiteSpace(options.Prompt),
+                "ConversationSummary:SystemInstructions and Prompt are required.")
             .ValidateOnStart();
         services.AddOptions<ConversationContextOptions>()
             .Configure(options => options.SystemInstructions =

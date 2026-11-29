@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ImAI.Infrastructure.Messaging.ConversationSummaries;
+using ImAI.Infrastructure.Workers.ConversationSummaries;
 
 namespace ImAI.Infrastructure.DependencyInjection;
 
@@ -42,6 +43,7 @@ internal static class ConversationSummaryMessagingExtensions
             provider.GetRequiredService<Channel<ConversationSummaryRequestedEvent>>().Reader);
         services.AddSingleton<IConversationSummaryEventPublisher>(provider =>
             new ChannelConversationSummaryEventPublisher(provider.GetRequiredService<Channel<ConversationSummaryRequestedEvent>>().Writer));
+        services.AddHostedService<ConversationSummaryWorker>();
         return services;
     }
 }
