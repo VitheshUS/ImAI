@@ -34,6 +34,7 @@ Uploads accept PDF, DOCX, Markdown, TXT, CSV, and JSON extensions. Files must be
 ## Configuration
 
 - `AzureOpenAI:Endpoint`: HTTPS Azure OpenAI resource endpoint.
+- `AzureSearch`: binds `Endpoint`, `IndexName`, `VectorFieldName`, and positive `TopK` to `Application/Configuration/AzureSearchOptions`. Inject `IOptions<AzureSearchOptions>` and access `.Value` to read the effective runtime configuration. `TopK` defaults to 5 when unspecified. This registers configuration only; Azure Search client integration is a separate step.
 - `AzureOpenAI:ChatDeployment`: deployment name. The shared SDK client is created lazily, so cloud configuration is needed only when chat is used.
 - Azure credentials: Development uses `AzureCliCredential` to match the signed-in Azure CLI identity. `AzureOpenAI:TenantId` pins the resource tenant, and optional `AzureOpenAI:AzureCliDirectory` adds a portable CLI directory to the application process PATH. Outside Development, the default credential mode is `Default`. Set `AzureOpenAI:Credential` to `AzureCli` or `Default` explicitly to override it.
 - `ConnectionStrings:ImAI`: optional SQLite connection string. Default: `Backend/imai.db` in this checkout, or `imai.db` beside published binaries. `ConnectionStrings__ImAI` overrides both runtime configuration and EF tooling. The design-time factory otherwise uses the default path; it does not load API appsettings files.

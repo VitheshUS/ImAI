@@ -31,6 +31,19 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IConversationStore, ConversationStore>();
         services.AddScoped<IConversationContextReader, ConversationContextReader>();
         services.AddScoped<IConversationSummaryStore, ConversationSummaryStore>();
+        services.AddOptions<AzureSearchOptions>()
+            .Configure(options =>
+            {
+                options.Endpoint = configuration[$"{AzureSearchOptions.SectionName}:Endpoint"] ?? string.Empty;
+                options.IndexName = configuration[$"{AzureSearchOptions.SectionName}:IndexName"] ?? string.Empty;
+                options.VectorFieldName = configuration[$"{AzureSearchOptions.SectionName}:VectorFieldName"] ?? string.Empty;
+                var value = configuration[$"{AzureSearchOptions.SectionName}:TopK"];
+                if (value is null) return;
+                if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var topK))
+                    throw new InvalidOperationException("AzureSearch:TopK must be a positive integer.");
+                options.TopK = topK;
+            })
+            .Validate(options => options.TopK > 0, "AzureSearch:TopK must be greater than zero.");
         services.AddOptions<ConversationSummaryOptions>()
             .Configure(options =>
             {
