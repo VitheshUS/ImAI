@@ -13,6 +13,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ImAI.Infrastructure.Chat;
 using ImAI.Application.Dtos.Events;
+using ImAI.Application.Abstractions;
+using ImAI.Application.Dtos;
 using System.Threading.Channels;
 using ImAI.Infrastructure.Workers.ConversationSummaries;
 using Microsoft.Extensions.Hosting;
@@ -21,6 +23,29 @@ namespace ImAI.Api.Tests;
 
 public sealed class FileLoggingTests
 {
+    [Fact]
+    public async Task RetrievedKnowledgeReachesTheActualAiRequestAsStructuredReferenceData()
+    {
+        var knowledge = new[] { new RetrievedKnowledge("chunk-1", "Document", "Retrieved content", 0.95) };
+        await using var host = new LoggingHost(knowledge: knowledge);
+        using var client = await host.CreateSessionClient();
+        await Send(client, "Use the knowledge");
+
+        var events = host.ReadEvents("ai-chat-*.jsonl");
+        var context = events.Last(entry => EventName(entry) == "ChatContextConstructed").GetProperty("Context");
+        Assert.Equal("Retrieved content", context.GetProperty("RetrievedKnowledge")[0].GetProperty("Content").GetString());
+        var messages = events.Last(entry => EventName(entry) == "AiRequestSending").GetProperty("AiMessages").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "system", "user", "user" }, messages.Select(message => message.GetProperty("Role").GetString()));
+        var reference = messages[1].GetProperty("Content").GetString()!;
+        using var json = JsonDocument.Parse(reference[(reference.IndexOf('\n') + 1)..]);
+        var chunk = json.RootElement.GetProperty("retrievedKnowledge")[0];
+        Assert.Equal("chunk-1", chunk.GetProperty("chunkId").GetString());
+        Assert.Equal("Document", chunk.GetProperty("title").GetString());
+        Assert.Equal("Retrieved content", chunk.GetProperty("content").GetString());
+        Assert.Equal(0.95, chunk.GetProperty("score").GetDouble());
+        Assert.Single(messages, message => message.GetProperty("Content").GetString() == "Use the knowledge");
+    }
+
     [Fact]
     public async Task KLimitThreeCreatesSummaryAtSequenceFourAndUpdatesItAtSequenceEight()
     {
@@ -267,7 +292,8 @@ public sealed class FileLoggingTests
         return (await response.Content.ReadFromJsonAsync<AiChatResponse>())!;
     }
 
-    private sealed class LoggingHost(bool failAi = false, bool enabled = true, string logLevel = "Information", long kLimit = 10, int queueCapacity = 100) : WebApplicationFactory<Program>
+    private sealed class LoggingHost(bool failAi = false, bool enabled = true, string logLevel = "Information", long kLimit = 10,
+        int queueCapacity = 100, IReadOnlyList<RetrievedKnowledge>? knowledge = null) : WebApplicationFactory<Program>
     {
         public const string Answer = "AI answer\nwith \"quotes\".";
         private readonly string directory = Path.Combine(Path.GetTempPath(), $"imai-logging-test-{Guid.NewGuid():N}");
@@ -290,6 +316,7 @@ public sealed class FileLoggingTests
             {
                 services.RemoveAll<IChatClient>();
                 services.AddSingleton<IChatClient>(new TestChatClient(failAi));
+                services.AddSingleton<IKnowledgeRetriever>(new TestKnowledgeRetriever { Results = knowledge ?? [] });
             });
         }
 

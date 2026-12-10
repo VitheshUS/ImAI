@@ -9,7 +9,6 @@ using Microsoft.Extensions.Logging;
 using ImAI.Infrastructure.Chat;
 using ImAI.Infrastructure.Messaging.ConversationSummaries;
 using ImAI.Infrastructure.Persistence;
-using ImAI.Infrastructure.Retrieval;
 using ImAI.Infrastructure.Sessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -32,7 +31,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IConversationStore, ConversationStore>();
         services.AddScoped<IConversationContextReader, ConversationContextReader>();
         services.AddScoped<IConversationSummaryStore, ConversationSummaryStore>();
-        services.AddScoped<IKnowledgeRetriever, StubKnowledgeRetriever>();
+        services.AddKnowledgeRetrieval();
         services.AddOptions<AzureSearchOptions>()
             .Configure(options =>
             {

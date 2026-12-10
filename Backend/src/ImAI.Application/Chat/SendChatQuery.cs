@@ -15,6 +15,7 @@ public sealed record SendChatQuery(Guid SessionId, string Query, Guid? Conversat
 
 public sealed class SendChatQueryHandler(
     IAzureChatService chatService,
+    IKnowledgeRetriever knowledgeRetriever,
     IConversationStore conversations,
     IConversationContextReader contextReader,
     IOptions<ConversationContextOptions> options,
@@ -57,6 +58,8 @@ public sealed class SendChatQueryHandler(
             ? new ConversationContextDto(options.Value.SystemInstructions, string.Empty, [], [], request.Query)
             : await contextReader.ReadAsync(request.SessionId, conversation.Id, request.Query, cancellationToken)
                 ?? throw new ConversationNotFoundException();
+        var knowledge = await knowledgeRetriever.RetrieveAsync(request.Query, cancellationToken);
+        context = context with { RetrievedKnowledge = knowledge };
         logger.LogInformation(new EventId(2002, "ChatContextConstructed"), "Chat context constructed: {@Context}", context);
         var result = await chatService.AskAsync(context, cancellationToken);
         var replyTime = clock.GetUtcNow().UtcDateTime;

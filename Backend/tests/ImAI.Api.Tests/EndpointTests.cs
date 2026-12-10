@@ -17,7 +17,11 @@ public sealed class EndpointTests : IClassFixture<WebApplicationFactory<Program>
     private readonly WebApplicationFactory<Program> testFactory;
     public EndpointTests(WebApplicationFactory<Program> factory)
     {
-        testFactory = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddTestAuthentication()));
+        testFactory = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddTestAuthentication();
+            services.AddSingleton<IKnowledgeRetriever, TestKnowledgeRetriever>();
+        }));
         client = testFactory.CreateClient();
     }
     public void Dispose() { client.Dispose(); testFactory.Dispose(); }
@@ -66,6 +70,7 @@ public sealed class EndpointTests : IClassFixture<WebApplicationFactory<Program>
             builder.UseEnvironment("Production").ConfigureServices(services =>
             {
                 services.AddTestAuthentication();
+                services.AddSingleton<IKnowledgeRetriever, TestKnowledgeRetriever>();
                 services.RemoveAll<IAzureChatService>();
                 services.AddScoped<IAzureChatService, ThrowingResponder>();
             }));

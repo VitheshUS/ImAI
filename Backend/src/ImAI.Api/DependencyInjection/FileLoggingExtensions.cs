@@ -44,6 +44,7 @@ public static class FileLoggingExtensions
         && (category.StartsWith("ImAI.Application.Chat.", StringComparison.Ordinal)
             || category.StartsWith("ImAI.Application.ConversationSummaries.", StringComparison.Ordinal)
             || category.StartsWith("ImAI.Infrastructure.Chat.", StringComparison.Ordinal)
+            || category.StartsWith("ImAI.Infrastructure.Retrieval.", StringComparison.Ordinal)
             || category.StartsWith("ImAI.Infrastructure.Workers.ConversationSummaries.", StringComparison.Ordinal));
 
     private static void WriteFile(LoggerConfiguration logger, string path, FileLoggingOptions options) =>

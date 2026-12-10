@@ -21,6 +21,70 @@ namespace ImAI.Api.Tests;
 
 public sealed class AiEndpointsTests
 {
+    [Fact]
+    public async Task ChatWaitsForRetrievedKnowledgeBeforeCallingAi()
+    {
+        using var factory = new ConversationHost();
+        var retrieved = new TaskCompletionSource<IReadOnlyList<RetrievedKnowledge>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Retriever.Retrieve = (_, token) => retrieved.Task.WaitAsync(token);
+        using var client = await factory.CreateSessionClient();
+
+        var response = client.PostAsJsonAsync("/api/ai/chat", new { query = "Find project details" });
+        await factory.Retriever.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(factory.Calls);
+        var knowledge = new[] { new RetrievedKnowledge("chunk-1", "Project", "Project details", 0.9) };
+        retrieved.SetResult(knowledge);
+        (await response).EnsureSuccessStatusCode();
+
+        Assert.Equal("Find project details", Assert.Single(factory.Retriever.Queries));
+        Assert.Equal(knowledge, Assert.Single(factory.Calls).RetrievedKnowledge);
+    }
+
+    [Fact]
+    public async Task FollowUpCombinesSummaryHistoryAndFreshKnowledge()
+    {
+        using var factory = new ConversationHost();
+        using var client = await factory.CreateSessionClient();
+        factory.Retriever.Results = [new("first", "First", "Original knowledge", 0.9)];
+        var first = await Send(client, "first query");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ImAiDbContext>();
+            db.ConversationSummaries.Add(new ImAI.Domain.Entities.ConversationSummary
+            {
+                ConversationId = first.ConversationId, Content = "Saved summary", LastSummarizedSequence = 1
+            });
+            await db.SaveChangesAsync();
+        }
+        var fresh = new[] { new RetrievedKnowledge("fresh", "Fresh", "New knowledge", 0.8) };
+        factory.Retriever.Results = fresh;
+        await Send(client, "follow-up query", first.ConversationId);
+
+        Assert.Equal(new[] { "first query", "follow-up query" }, factory.Retriever.Queries);
+        var context = factory.Calls[1];
+        Assert.Equal("Saved summary", context.ConversationSummary);
+        Assert.Equal(fresh, context.RetrievedKnowledge);
+        Assert.Equal(new[] { "assistant" }, context.RecentMessages.Select(message => message.Role));
+        Assert.Equal("follow-up query", context.CurrentMessage);
+    }
+
+    [Fact]
+    public async Task RetrievalFailureDoesNotCallAiOrPersistMessages()
+    {
+        using var factory = new ConversationHost();
+        factory.Retriever.Retrieve = (_, _) => throw new InvalidOperationException("Test retrieval failure");
+        using var client = await factory.CreateSessionClient();
+
+        var response = await client.PostAsJsonAsync("/api/ai/chat", new { query = "query" });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Empty(factory.Calls);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ImAiDbContext>();
+        Assert.Equal(0, await db.Conversations.CountAsync());
+        Assert.Equal(0, await db.ChatMessages.CountAsync());
+    }
+
     [Theory]
     [InlineData(null, 6L, false)]
     [InlineData(null, 5L, true)]
@@ -352,6 +416,7 @@ public sealed class AiEndpointsTests
         public const string Answer = "AI answer";
         private readonly string databasePath = Path.Combine(Path.GetTempPath(), $"imai-chat-test-{Guid.NewGuid():N}.db");
         public List<ConversationContextDto> Calls { get; } = [];
+        public TestKnowledgeRetriever Retriever { get; } = new();
         public List<ConversationSummaryRequestedEvent> SummaryEvents { get; } = [];
         public List<long> SequencesAtPublication { get; } = [];
         public long KLimit { get; set; } = 10;
@@ -372,6 +437,7 @@ public sealed class AiEndpointsTests
             {
                 services.RemoveAll<IAzureChatService>();
                 services.AddSingleton<IAzureChatService>(this);
+                services.AddSingleton<IKnowledgeRetriever>(Retriever);
                 services.AddSingleton<IConversationSummaryEventPublisher>(this);
             });
         }

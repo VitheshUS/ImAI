@@ -4,5 +4,5 @@ public sealed record ConversationContextDto(
     string SystemInstructions,
     string ConversationSummary,
     IReadOnlyList<ContextMessageDto> RecentMessages,
-    IReadOnlyList<string> RetrievedKnowledge,
+    IReadOnlyList<RetrievedKnowledge> RetrievedKnowledge,
     string CurrentMessage);

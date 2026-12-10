@@ -56,7 +56,7 @@ public sealed class ChatSystemInstructionsTests
         var context = new ConversationContextDto(
             "Configured instructions", "Saved summary with \"quotes\"\nand new lines",
             [new("user", "Previous question"), new("assistant", "Previous answer")],
-            ["Retrieved passage"], "Current question");
+            [new("chunk-1", "Document title", "Retrieved passage", 0.9)], "Current question");
 
         await new AzureChatService(client, NullLogger<AzureChatService>.Instance).AskAsync(context);
 
@@ -66,7 +66,11 @@ public sealed class ChatSystemInstructionsTests
         var reference = client.Messages[1].Text!;
         using var json = JsonDocument.Parse(reference[(reference.IndexOf('\n') + 1)..]);
         Assert.Equal(context.ConversationSummary, json.RootElement.GetProperty("conversationSummary").GetString());
-        Assert.Equal("Retrieved passage", json.RootElement.GetProperty("retrievedKnowledge")[0].GetString());
+        var knowledge = json.RootElement.GetProperty("retrievedKnowledge")[0];
+        Assert.Equal("chunk-1", knowledge.GetProperty("chunkId").GetString());
+        Assert.Equal("Document title", knowledge.GetProperty("title").GetString());
+        Assert.Equal("Retrieved passage", knowledge.GetProperty("content").GetString());
+        Assert.Equal(0.9, knowledge.GetProperty("score").GetDouble());
         Assert.Equal("Previous question", client.Messages[2].Text);
         Assert.Equal("Previous answer", client.Messages[3].Text);
         Assert.Equal("Current question", client.Messages[4].Text);

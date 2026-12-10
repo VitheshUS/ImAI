@@ -190,6 +190,7 @@ public sealed class SessionEndpointsTests
             {
                 services.RemoveAll<IAzureChatService>();
                 services.AddScoped<IAzureChatService, ContextChatService>();
+                services.AddSingleton<IKnowledgeRetriever, TestKnowledgeRetriever>();
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(Clock);
             });
