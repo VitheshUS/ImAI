@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using ImAI.Infrastructure.Chat;
 using ImAI.Infrastructure.Messaging.ConversationSummaries;
 using ImAI.Infrastructure.Persistence;
+using ImAI.Infrastructure.Retrieval;
 using ImAI.Infrastructure.Sessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,12 +32,21 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IConversationStore, ConversationStore>();
         services.AddScoped<IConversationContextReader, ConversationContextReader>();
         services.AddScoped<IConversationSummaryStore, ConversationSummaryStore>();
+        services.AddScoped<IKnowledgeRetriever, StubKnowledgeRetriever>();
         services.AddOptions<AzureSearchOptions>()
             .Configure(options =>
             {
                 options.Endpoint = configuration[$"{AzureSearchOptions.SectionName}:Endpoint"] ?? string.Empty;
                 options.IndexName = configuration[$"{AzureSearchOptions.SectionName}:IndexName"] ?? string.Empty;
                 options.VectorFieldName = configuration[$"{AzureSearchOptions.SectionName}:VectorFieldName"] ?? string.Empty;
+                var minimumScoreValue = configuration[$"{AzureSearchOptions.SectionName}:MinimumScore"];
+                if (minimumScoreValue is not null)
+                {
+                    if (!double.TryParse(minimumScoreValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var minimumScore)
+                        || !double.IsFinite(minimumScore))
+                        throw new InvalidOperationException("AzureSearch:MinimumScore must be a finite number.");
+                    options.MinimumScore = minimumScore;
+                }
                 var value = configuration[$"{AzureSearchOptions.SectionName}:TopK"];
                 if (value is null) return;
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var topK))
