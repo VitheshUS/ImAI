@@ -20,7 +20,7 @@ var contentRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../..
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = contentRoot, EnvironmentName = "Development", ApplicationName = "ImAI.Api" });
 var configuration = builder.Configuration;
 Console.WriteLine("CONFIG PROVIDERS (last wins): " + string.Join(" -> ", ((IConfigurationRoot)configuration).Providers.Select(p => p.GetType().Name)));
-foreach (var key in new[] { "AzureOpenAI:Endpoint", "AzureOpenAI:ChatDeployment", "AzureOpenAI:TenantId", "AzureOpenAI:Credential", "AzureOpenAI:AzureCliDirectory" })
+foreach (var key in new[] { "AzureOpenAI:Endpoint", "AzureOpenAI:ChatDeployment", "AzureOpenAI:TenantId", "AzureOpenAI:Credential" })
 {
     var configurationProvider = ((IConfigurationRoot)configuration).Providers.LastOrDefault(p => p.TryGet(key, out _));
     Console.WriteLine($"CONFIG {key}={configuration[key]} from {configurationProvider}");
@@ -30,11 +30,10 @@ Console.WriteLine("AZURE_CONFIG_DIR=" + Environment.GetEnvironmentVariable("AZUR
 var endpoint = new Uri(configuration["AzureOpenAI:Endpoint"]!);
 var deployment = configuration["AzureOpenAI:ChatDeployment"]!;
 var scope = "https://cognitiveservices.azure.com/.default";
-var cliPath = configuration["AzureOpenAI:AzureCliDirectory"] ?? throw new InvalidOperationException("Configure AzureOpenAI:AzureCliDirectory for this diagnostic.");
-Console.WriteLine("Inherited CLI PATH=" + (Environment.GetEnvironmentVariable("PATH") ?? "").Contains(cliPath, StringComparison.OrdinalIgnoreCase));
-// Explicitly use the same portable CLI installation as the successful PowerShell call.
-Environment.SetEnvironmentVariable("PATH", cliPath + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
-var cli = new ObservedCredential(new AzureCliCredential(), "CLI");
+var cli = new ObservedCredential(new AzureCliCredential(new AzureCliCredentialOptions
+{
+    TenantId = configuration["AzureOpenAI:TenantId"]
+}), "CLI");
 AccessToken token;
 try { token = await cli.GetTokenAsync(new TokenRequestContext([scope]), CancellationToken.None); }
 catch (Exception exception) { Console.WriteLine("CLI_TOKEN_FAILED " + exception.GetType().Name); return; }

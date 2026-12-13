@@ -80,19 +80,7 @@ public static class InfrastructureServiceCollectionExtensions
             var mode = configuration["AzureOpenAI:Credential"] ?? (development ? "AzureCli" : "Default");
             var tenantId = configuration["AzureOpenAI:TenantId"];
             if (string.Equals(mode, "AzureCli", StringComparison.OrdinalIgnoreCase))
-            {
-                var cliDirectory = configuration["AzureOpenAI:AzureCliDirectory"];
-                if (!string.IsNullOrWhiteSpace(cliDirectory))
-                {
-                    cliDirectory = Path.GetFullPath(cliDirectory);
-                    if (!File.Exists(Path.Combine(cliDirectory, OperatingSystem.IsWindows() ? "az.cmd" : "az")))
-                        throw new InvalidOperationException("AzureOpenAI:AzureCliDirectory must contain the Azure CLI executable.");
-                    var currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-                    if (!currentPath.Split(Path.PathSeparator).Contains(cliDirectory, StringComparer.OrdinalIgnoreCase))
-                        Environment.SetEnvironmentVariable("PATH", cliDirectory + Path.PathSeparator + currentPath);
-                }
                 return new AzureCliCredential(new AzureCliCredentialOptions { TenantId = tenantId });
-            }
             if (!string.Equals(mode, "Default", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("AzureOpenAI:Credential must be AzureCli or Default.");
             return new DefaultAzureCredential(new DefaultAzureCredentialOptions
